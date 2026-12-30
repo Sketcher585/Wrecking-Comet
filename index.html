@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Wrecking Comet</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#141a3a;font-family:system-ui,sans-serif;color:#fff;color-scheme:dark}
+canvas{width:100%;height:100%;display:block;touch-action:none}
+#m{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#141a3ae6;text-align:center;padding:20px}
+#m[hidden]{display:none}
+h1{font-size:40px;margin:0;color:#ffd23f}
+p{margin:0;max-width:340px;line-height:1.5}
+button{font:600 17px system-ui,sans-serif;width:min(320px,90%);padding:14px;border:0;border-radius:10px;background:#ffd23f;color:#141a3a;cursor:pointer}
+</style></head><body>
+<canvas id="c"></canvas><div id="m"></div>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d'),menu=document.getElementById('m');
+let W=800,H=600,P,balls,foes,gems,bits,S,run=false,keys={},drag=null,best=0,audio,last=0;
+try{best=+localStorage.getItem('comet-best')||0}catch(e){}
+function size(){const d=window.devicePixelRatio||1,z=Math.max(1,600/Math.min(innerWidth,innerHeight));W=innerWidth*z;H=innerHeight*z;c.width=innerWidth*d;c.height=innerHeight*d;g.setTransform(d/z,0,0,d/z,0,0)}
+onresize=size;size();
+function beep(f,len=.08,type='square',vol=.04){
+  try{audio=audio||new AudioContext();const o=audio.createOscillator(),a=audio.createGain(),t=audio.currentTime;
+  o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f/2,t+len);
+  a.gain.setValueAtTime(vol,t);a.gain.exponentialRampToValueAtTime(.001,t+len);o.connect(a).connect(audio.destination);o.start();o.stop(t+len)}catch(e){}
+}
+function newBall(){return{x:P.x,y:P.y+90,vx:balls.length?-400:400,vy:0,trail:[]}}
+function reset(){
+  P={x:W/2,y:H/2,hp:5,safe:0,speed:300};balls=[];balls.push(newBall());foes=[];gems=[];bits=[];
+  S={t:0,score:0,xp:0,need:6,lvl:1,combo:0,ct:0,spawn:0,boss:45,shake:0,power:1,size:16,len:100,magnet:90};
+  run=true;menu.hidden=true;
+}
+function show(title,text,buttons){
+  run=false;drag=null;keys={};menu.hidden=false;menu.innerHTML='<h1>'+title+'</h1><p>'+text+'</p>';
+  for(const[label,fn]of buttons){const b=document.createElement('button');b.textContent=label;b.onclick=fn;menu.append(b)}
+}
+function resume(){run=true;menu.hidden=true}
+const UPGRADES=[
+  ['Heavier comet: more damage',()=>{S.power+=.5;S.size+=3}],
+  ['Longer chain: wider swings',()=>S.len+=30],
+  ['Twin comet: one more ball',()=>balls.push(newBall()),()=>balls.length<3],
+  ['Quick feet: move faster',()=>P.speed+=40],
+  ['Star magnet: pull gems from afar',()=>S.magnet+=70],
+  ['Patch up: restore 2 hearts',()=>P.hp=Math.min(5,P.hp+2),()=>P.hp<5]
+];
+function levelUp(){
+  S.xp-=S.need;S.lvl++;S.need=Math.round(S.need*1.35)+2;beep(660,.3,'triangle',.1);
+  const pick=UPGRADES.filter(u=>!u[2]||u[2]()).sort(()=>Math.random()-.5).slice(0,3);
+  show('Level '+S.lvl,'Choose one upgrade.',pick.map(u=>[u[0],()=>{u[1]();resume()}]));
+}
+function spawn(boss){
+  const a=Math.random()*7,d=Math.hypot(W,H)/2+40,r=Math.random();
+  const k=boss?{r:46,hp:25+S.t/4,v:65,col:'#b44cff',pts:500}
+    :S.t>50&&r<.15?{r:24,hp:4,v:55,col:'#3ddc97',pts:40}
+    :S.t>20&&r<.35?{r:10,hp:1,v:170,col:'#ff9f1c',pts:20}
+    :{r:15,hp:1.5+S.t/90,v:80+Math.min(S.t/3,60),col:'#ff4f79',pts:10};
+  foes.push({...k,boss,max:k.hp,x:P.x+Math.cos(a)*d,y:P.y+Math.sin(a)*d,kx:0,ky:0,cd:0});
+}
+function burst(x,y,col,n){for(let i=0;i<n;i++)bits.push({x,y,col,vx:(Math.random()-.5)*500,vy:(Math.random()-.5)*500,life:.5})}
+function update(dt){
+  S.t+=dt;S.spawn-=dt;S.ct-=dt;P.safe-=dt;S.shake=Math.max(0,S.shake-40*dt);
+  if(S.ct<=0)S.combo=0;
+  if(S.spawn<=0){spawn();S.spawn=Math.max(.22,1.1-S.t/140)}
+  if(S.t>S.boss){spawn(true);S.boss+=45;beep(110,.6,'sawtooth',.12)}
+  let mx=(keys.arrowright||keys.d?1:0)-(keys.arrowleft||keys.a?1:0),my=(keys.arrowdown||keys.s?1:0)-(keys.arrowup||keys.w?1:0);
+  if(drag){mx=(drag.x-drag.sx)/40;my=(drag.y-drag.sy)/40}
+  const m=Math.max(1,Math.hypot(mx,my));
+  P.x=Math.max(14,Math.min(W-14,P.x+mx/m*P.speed*dt));P.y=Math.max(14,Math.min(H-14,P.y+my/m*P.speed*dt));
+  for(const b of balls){
+    const dx=P.x-b.x,dy=P.y-b.y,d=Math.hypot(dx,dy)||1;
+    if(d>S.len){const f=(d-S.len)*28*dt;b.vx+=dx/d*f;b.vy+=dy/d*f}
+    const drg=Math.pow(.6,dt);b.vx*=drg;b.vy*=drg;
+    const sp=Math.hypot(b.vx,b.vy);if(sp>1300){b.vx*=1300/sp;b.vy*=1300/sp}
+    b.x+=b.vx*dt;b.y+=b.vy*dt;b.hot=sp>220;
+    b.trail.push([b.x,b.y]);if(b.trail.length>10)b.trail.shift();
+  }
+  for(const f of foes){
+    const dx=P.x-f.x,dy=P.y-f.y,d=Math.hypot(dx,dy)||1;f.cd-=dt;
+    f.x+=(dx/d*f.v+f.kx)*dt;f.y+=(dy/d*f.v+f.ky)*dt;f.kx*=Math.pow(.02,dt);f.ky*=Math.pow(.02,dt);
+    for(const b of balls)if(b.hot&&f.cd<=0&&Math.hypot(b.x-f.x,b.y-f.y)<f.r+S.size){
+      const sp=Math.hypot(b.vx,b.vy);f.hp-=S.power*Math.min(3,sp/350);f.cd=.25;
+      f.kx=b.vx*(f.boss?.15:.6);f.ky=b.vy*(f.boss?.15:.6);burst(f.x,f.y,f.col,5);beep(200+S.combo*25);
+    }
+    if(f.hp<=0){
+      S.combo++;S.ct=2;S.score+=f.pts*Math.min(8,1+Math.floor(S.combo/5));S.shake=f.boss?18:5;burst(f.x,f.y,f.col,f.boss?60:12);
+      for(let i=0;i<(f.boss?15:1);i++)gems.push({x:f.x+(Math.random()-.5)*f.r*2,y:f.y+(Math.random()-.5)*f.r*2});
+    }else if(P.safe<=0&&d<f.r+12){P.hp--;P.safe=1.2;S.shake=15;S.combo=0;beep(90,.3,'sawtooth',.15)}
+  }
+  foes=foes.filter(f=>f.hp>0);
+  gems=gems.filter(q=>{
+    const dx=P.x-q.x,dy=P.y-q.y,d=Math.hypot(dx,dy)||1;
+    if(d<S.magnet){q.x+=dx/d*450*dt;q.y+=dy/d*450*dt}
+    if(d<20){S.xp++;beep(900,.05,'sine');return false}
+    return true;
+  });
+  for(const p of bits){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt}
+  bits=bits.filter(p=>p.life>0);
+  if(P.hp<=0){
+    const record=S.score>best;if(record){best=S.score;try{localStorage.setItem('comet-best',best)}catch(e){}}
+    show(record?'New record!':'Game over','Score '+S.score+'. You survived '+Math.floor(S.t)+' seconds. Best '+best+'.',[['Play again',reset]]);
+  }else if(S.xp>=S.need)levelUp();
+}
+function disc(x,y,r,col){g.fillStyle=col;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
+function draw(){
+  g.fillStyle='#141a3a';g.fillRect(0,0,W,H);
+  if(!P)return;
+  g.save();if(run)g.translate((Math.random()-.5)*S.shake,(Math.random()-.5)*S.shake);
+  g.fillStyle='#2a3366';for(let x=20;x<W;x+=50)for(let y=20;y<H;y+=50)g.fillRect(x,y,3,3);
+  for(const q of gems)disc(q.x,q.y,5,'#5ce1ff');
+  for(const p of bits){g.fillStyle=p.col;g.fillRect(p.x,p.y,5,5)}
+  for(const f of foes){
+    disc(f.x,f.y,f.r,f.cd>.15?'#fff':f.col);disc(f.x-f.r/3,f.y-2,f.r/5,'#141a3a');disc(f.x+f.r/3,f.y-2,f.r/5,'#141a3a');
+    if(f.boss){g.fillStyle='#fff';g.fillRect(f.x-40,f.y-f.r-12,80*f.hp/f.max,6)}
+  }
+  for(const b of balls){
+    g.strokeStyle='#8c95c9';g.lineWidth=3;g.beginPath();g.moveTo(P.x,P.y);g.lineTo(b.x,b.y);g.stroke();
+    b.trail.forEach((t,i)=>{g.globalAlpha=i/25;disc(t[0],t[1],S.size*i/10,'#ffd23f')});g.globalAlpha=1;
+    disc(b.x,b.y,S.size,b.hot?'#ffd23f':'#8c7a45');
+  }
+  if(P.safe<=0||Math.floor(P.safe*10)%2){disc(P.x,P.y,14,'#fff');disc(P.x,P.y,7,'#5ce1ff')}
+  g.restore();
+  g.fillStyle='#5ce1ff';g.fillRect(0,0,W*Math.min(1,S.xp/S.need),7);
+  g.fillStyle='#fff';g.font='600 22px system-ui,sans-serif';g.textAlign='left';g.fillText('♥'.repeat(Math.max(0,P.hp)),16,38);
+  g.textAlign='right';g.fillText(S.score,W-16,38);
+  if(S.combo>4){g.textAlign='center';g.fillStyle='#ffd23f';g.fillText(S.combo+' combo, x'+Math.min(8,1+Math.floor(S.combo/5)),W/2,70)}
+}
+onkeydown=e=>{const k=e.key.toLowerCase();if(k.startsWith('arrow'))e.preventDefault();keys[k]=true;if(k==='p'&&run)pause()};
+onkeyup=e=>keys[e.key.toLowerCase()]=false;
+function pause(){show('Paused','Take a breath.',[['Resume',resume]])}
+document.onvisibilitychange=()=>{if(document.hidden&&run)pause()};
+const at=e=>{const z=W/innerWidth;return{x:e.clientX*z,y:e.clientY*z}};
+c.onpointerdown=e=>{const p=at(e);drag={sx:p.x,sy:p.y,...p};c.setPointerCapture(e.pointerId)};
+c.onpointermove=e=>{if(drag)Object.assign(drag,at(e))};
+c.onpointerup=c.onpointercancel=()=>drag=null;
+show('Wrecking Comet','Your comet only hurts when it glows, so swing it fast. Move with WASD, arrow keys or by dragging. Press P to pause. Best '+best+'.',[['Start',reset]]);
+requestAnimationFrame(function loop(t){const dt=Math.min(.033,(t-last)/1000||0);last=t;if(run)update(dt);draw();requestAnimationFrame(loop)});
+</script></body></html>
